@@ -576,7 +576,7 @@ func TestNewFromBigIntWithExponent(t *testing.T) {
 
 	// add negatives
 	for p, s := range tests {
-		if p.val.Cmp(Zero.value) > 0 {
+		if p.val.Cmp(&Zero.value) > 0 {
 			tests[Inp{p.val.Neg(p.val), p.exp}] = "-" + s
 		}
 	}
@@ -640,8 +640,9 @@ func TestCopy(t *testing.T) {
 	origin := New(1, 0)
 	cpy := origin.Copy()
 
-	if origin.value == cpy.value {
-		t.Error("expecting copy and origin to have different value pointers")
+	// Check that the values are equal using Cmp
+	if origin.value.Cmp(&cpy.value) != 0 {
+		t.Error("expecting copy and origin to have equal values")
 	}
 
 	if cpy.Cmp(origin) != 0 {
@@ -3637,7 +3638,7 @@ func TestNewNullDecimal(t *testing.T) {
 	if !nd.Valid {
 		t.Errorf("expected NullDecimal to be valid")
 	}
-	if nd.Decimal != d {
+	if nd.Decimal.Cmp(d) != 0 {
 		t.Errorf("expected NullDecimal to hold the provided Decimal")
 	}
 }

@@ -473,8 +473,9 @@ func NewFromFloatWithExponent(value float64, exp int32) Decimal {
 
 	// rounding and downscaling
 	if exp > 0 || exp2 < 0 {
-		halfDown := new(big.Int).Rsh(&temp, 1)
-		dMant.Add(&dMant, halfDown)
+		var halfDown big.Int
+		halfDown.Rsh(&temp, 1)
+		dMant.Add(&dMant, &halfDown)
 		dMant.Quo(&dMant, &temp)
 	}
 
@@ -533,11 +534,12 @@ func (d Decimal) rescale(exp int32) Decimal {
 	// NOTE(vadim): must convert exps to float64 before - to prevent overflow
 	diff := math.Abs(float64(exp) - float64(d.exp))
 
-	expScale := new(big.Int).Exp(tenInt, big.NewInt(int64(diff)), nil)
+	var expScale big.Int
+	expScale.Exp(tenInt, big.NewInt(int64(diff)), nil)
 	if exp > d.exp {
-		value.Quo(&value, expScale)
+		value.Quo(&value, &expScale)
 	} else if exp < d.exp {
-		value.Mul(&value, expScale)
+		value.Mul(&value, &expScale)
 	}
 
 	return Decimal{
@@ -623,8 +625,10 @@ func (d Decimal) Mul(d2 Decimal) Decimal {
 // of the decimal.
 func (d Decimal) Shift(shift int32) Decimal {
 	d.ensureInitialized()
+	var value big.Int
+	value.Set(&d.value)
 	return Decimal{
-		value: new(big.Int).Set(d.value),
+		value: value,
 		exp:   d.exp + shift,
 	}
 }
@@ -659,26 +663,26 @@ func (d Decimal) QuoRem(d2 Decimal, precision int32) (Decimal, Decimal) {
 	// d = a 10^ea
 	// d2 = b 10^eb
 	if e < 0 {
-		aa = *d.value
+		aa.Set(&d.value)
 		expo.SetInt64(-e)
 		bb.Exp(tenInt, &expo, nil)
-		bb.Mul(d2.value, &bb)
+		bb.Mul(&d2.value, &bb)
 		scalerest = d.exp
 		// now aa = a
 		//     bb = b 10^(scale + eb - ea)
 	} else {
 		expo.SetInt64(e)
 		aa.Exp(tenInt, &expo, nil)
-		aa.Mul(d.value, &aa)
-		bb = *d2.value
+		aa.Mul(&d.value, &aa)
+		bb.Set(&d2.value)
 		scalerest = scale + d2.exp
 		// now aa = a ^ (ea - eb - scale)
 		//     bb = b
 	}
 	var q, r big.Int
 	q.QuoRem(&aa, &bb, &r)
-	dq := Decimal{value: &q, exp: scale}
-	dr := Decimal{value: &r, exp: scalerest}
+	dq := Decimal{value: q, exp: scale}
+	dr := Decimal{value: r, exp: scalerest}
 	return dq, dr
 }
 
@@ -695,10 +699,10 @@ func (d Decimal) DivRound(d2 Decimal, precision int32) Decimal {
 	// the actual rounding decision is based on comparing r*10^precision and d2/2
 	// instead compare 2 r 10 ^precision and d2
 	var rv2 big.Int
-	rv2.Abs(r.value)
+	rv2.Abs(&r.value)
 	rv2.Lsh(&rv2, 1)
 	// now rv2 = abs(r.value) * 2
-	r2 := Decimal{value: &rv2, exp: r.exp + precision}
+	r2 := Decimal{value: rv2, exp: r.exp + precision}
 	// r2 is now 2 * r * 10 ^ precision
 	var c = r2.Cmp(d2.Abs())
 
@@ -748,7 +752,7 @@ func (d Decimal) Pow(d2 Decimal) Decimal {
 			return Decimal{}
 		}
 		if expSign == 1 {
-			return Decimal{zeroInt, 0}
+			return New(0, 0)
 		}
 		if expSign == -1 {
 			return Decimal{}
@@ -756,18 +760,18 @@ func (d Decimal) Pow(d2 Decimal) Decimal {
 	}
 
 	if expSign == 0 {
-		return Decimal{oneInt, 0}
+		return New(1, 0)
 	}
 
 	// TODO: optimize extraction of fractional part
-	one := Decimal{oneInt, 0}
+	one := New(1, 0)
 	expIntPart, expFracPart := d2.QuoRem(one, 0)
 
 	if baseSign == -1 && !expFracPart.IsZero() {
 		return Decimal{}
 	}
 
-	intPartPow, _ := d.PowBigInt(expIntPart.value)
+	intPartPow, _ := d.PowBigInt(&expIntPart.value)
 
 	// if exponent is an integer we don't need to calculate d1**frac(d2)
 	if expFracPart.value.Sign() == 0 {
@@ -841,7 +845,7 @@ func (d Decimal) PowWithPrecision(d2 Decimal, precision int32) (Decimal, error) 
 			return Decimal{}, fmt.Errorf("cannot represent undefined value of 0**0")
 		}
 		if expSign == 1 {
-			return Decimal{zeroInt, 0}, nil
+			return New(0, 0), nil
 		}
 		if expSign == -1 {
 			return Decimal{}, fmt.Errorf("cannot represent infinity value of 0 ** y, where y < 0")
@@ -849,18 +853,18 @@ func (d Decimal) PowWithPrecision(d2 Decimal, precision int32) (Decimal, error) 
 	}
 
 	if expSign == 0 {
-		return Decimal{oneInt, 0}, nil
+		return New(1, 0), nil
 	}
 
 	// TODO: optimize extraction of fractional part
-	one := Decimal{oneInt, 0}
+	one := New(1, 0)
 	expIntPart, expFracPart := d2.QuoRem(one, 0)
 
 	if baseSign == -1 && !expFracPart.IsZero() {
 		return Decimal{}, fmt.Errorf("cannot represent imaginary value of x ** y, where x < 0 and y is non-integer decimal")
 	}
 
-	intPartPow, _ := d.powBigIntWithPrecision(expIntPart.value, precision)
+	intPartPow, _ := d.powBigIntWithPrecision(&expIntPart.value, precision)
 
 	// if exponent is an integer we don't need to calculate d1**frac(d2)
 	if expFracPart.value.Sign() == 0 {
@@ -962,11 +966,12 @@ func (d Decimal) powBigIntWithPrecision(exp *big.Int, precision int32) (Decimal,
 		return Decimal{}, fmt.Errorf("cannot represent undefined value of 0**0")
 	}
 
-	tmpExp := new(big.Int).Set(exp)
+	var tmpExp big.Int
+	tmpExp.Set(exp)
 	isExpNeg := exp.Sign() < 0
 
 	if isExpNeg {
-		tmpExp.Abs(tmpExp)
+		tmpExp.Abs(&tmpExp)
 	}
 
 	n, result := d, New(1, 0)
@@ -975,7 +980,7 @@ func (d Decimal) powBigIntWithPrecision(exp *big.Int, precision int32) (Decimal,
 		if tmpExp.Bit(0) == 1 {
 			result = result.Mul(n)
 		}
-		tmpExp.Rsh(tmpExp, 1)
+		tmpExp.Rsh(&tmpExp, 1)
 
 		if tmpExp.Sign() > 0 {
 			n = n.Mul(n)
@@ -1002,7 +1007,7 @@ func (d Decimal) ExpHullAbrham(overallPrecision uint32) (Decimal, error) {
 	// Algorithm based on Variable precision exponential function.
 	// ACM Transactions on Mathematical Software by T. E. Hull & A. Abrham.
 	if d.IsZero() {
-		return Decimal{oneInt, 0}, nil
+		return New(1, 0), nil
 	}
 
 	currentPrecision := overallPrecision
@@ -1024,7 +1029,9 @@ func (d Decimal) ExpHullAbrham(overallPrecision uint32) (Decimal, error) {
 	// Return 1 if abs(d) small enough; this also avoids later over/underflow
 	overflowThreshold2 := New(9, -int32(currentPrecision)-1)
 	if d.Abs().Cmp(overflowThreshold2) <= 0 {
-		return Decimal{oneInt, d.exp}, nil
+		var one big.Int
+		one.SetInt64(1)
+		return Decimal{value: one, exp: d.exp}, nil
 	}
 
 	// t is the smallest integer >= 0 such that the corresponding abs(d/k) < 1
@@ -1035,7 +1042,9 @@ func (d Decimal) ExpHullAbrham(overallPrecision uint32) (Decimal, error) {
 	}
 
 	k := New(1, t)                                     // reduction factor
-	r := Decimal{new(big.Int).Set(d.value), d.exp - t} // reduced argument
+	var rVal big.Int
+	rVal.Set(&d.value)
+	r := Decimal{value: rVal, exp: d.exp - t} // reduced argument
 	p := int32(currentPrecision) + t + 2               // precision for calculating the sum
 
 	// Determine n, the number of therms for calculating sum
@@ -1098,7 +1107,7 @@ func (d Decimal) ExpHullAbrham(overallPrecision uint32) (Decimal, error) {
 func (d Decimal) ExpTaylor(precision int32) (Decimal, error) {
 	// Note(mwoss): Implementation can be optimized by exclusively using big.Int API only
 	if d.IsZero() {
-		return Decimal{oneInt, 0}.Round(precision), nil
+		return New(1, 0).Round(precision), nil
 	}
 
 	var epsilon Decimal
@@ -1177,8 +1186,8 @@ func (d Decimal) Ln(precision int32) (Decimal, error) {
 	z := d.Copy()
 
 	var comp1, comp3, comp2, comp4, reduceAdjust Decimal
-	comp1 = z.Sub(Decimal{oneInt, 0})
-	comp3 = Decimal{oneInt, -1}
+	comp1 = z.Sub(New(1, 0))
+	comp3 = New(1, -1)
 
 	// for decimal in range [0.9, 1.1] where ln(d) is close to 0
 	usePowerSeries := false
@@ -1197,7 +1206,7 @@ func (d Decimal) Ln(precision int32) (Decimal, error) {
 		reduceAdjust = NewFromInt32(expDelta)
 		reduceAdjust = reduceAdjust.Mul(ln10)
 
-		comp1 = z.Sub(Decimal{oneInt, 0})
+		comp1 = z.Sub(New(1, 0))
 
 		if comp1.Abs().Cmp(comp3) <= 0 {
 			usePowerSeries = true
@@ -1208,7 +1217,7 @@ func (d Decimal) Ln(precision int32) (Decimal, error) {
 		}
 	}
 
-	epsilon := Decimal{oneInt, -calcPrecision}
+	epsilon := New(1, -calcPrecision)
 
 	if usePowerSeries {
 		// Power Series - https://en.wikipedia.org/wiki/Logarithm#Power_series
@@ -1217,7 +1226,7 @@ func (d Decimal) Ln(precision int32) (Decimal, error) {
 		// Coverage quite fast for decimals close to 1.0
 
 		// z + 2
-		comp2 = comp1.Add(Decimal{twoInt, 0})
+		comp2 = comp1.Add(New(2, 0))
 		// z / (z + 2)
 		comp3 = comp1.DivRound(comp2, calcPrecision)
 		// 2 * (z / (z + 2))
@@ -1281,7 +1290,7 @@ func (d Decimal) Ln(precision int32) (Decimal, error) {
 
 // NumDigits returns the number of digits of the decimal coefficient (d.Value)
 func (d Decimal) NumDigits() int {
-	if d.value == nil {
+	if d.value.Sign() == 0 {
 		return 1
 	}
 
@@ -1299,10 +1308,12 @@ func (d Decimal) NumDigits() int {
 	estimatedNumDigits := int(float64(d.value.BitLen()) / math.Log2(10))
 
 	// estimatedNumDigits (lg10) may be off by 1, need to verify
-	digitsBigInt := big.NewInt(int64(estimatedNumDigits))
-	errorCorrectionUnit := digitsBigInt.Exp(tenInt, digitsBigInt, nil)
+	var digitsBigInt big.Int
+	digitsBigInt.SetInt64(int64(estimatedNumDigits))
+	var errorCorrectionUnit big.Int
+	errorCorrectionUnit.Exp(tenInt, &digitsBigInt, nil)
 
-	if d.value.CmpAbs(errorCorrectionUnit) >= 0 {
+	if d.value.CmpAbs(&errorCorrectionUnit) >= 0 {
 		return estimatedNumDigits + 1
 	}
 
@@ -1317,10 +1328,10 @@ func (d Decimal) IsInteger() bool {
 	}
 	// When the exponent is negative we have to check every number after the decimal place
 	// If all of them are zeroes, we are sure that given decimal can be represented as an integer
-	var r big.Int
-	q := new(big.Int).Set(d.value)
+	var r, q big.Int
+	q.Set(&d.value)
 	for z := abs(d.exp); z > 0; z-- {
-		q.QuoRem(q, tenInt, &r)
+		q.QuoRem(&q, tenInt, &r)
 		if r.Cmp(zeroInt) != 0 {
 			return false
 		}
@@ -1346,12 +1357,12 @@ func (d Decimal) Cmp(d2 Decimal) int {
 	d2.ensureInitialized()
 
 	if d.exp == d2.exp {
-		return d.value.Cmp(d2.value)
+		return d.value.Cmp(&d2.value)
 	}
 
 	rd, rd2 := RescalePair(d, d2)
 
-	return rd.value.Cmp(rd2.value)
+	return rd.value.Cmp(&rd2.value)
 }
 
 // Compare compares the numbers represented by d and d2 and returns:
@@ -1401,9 +1412,6 @@ func (d Decimal) LessThanOrEqual(d2 Decimal) bool {
 //	 0 if d == 0
 //	+1 if d >  0
 func (d Decimal) Sign() int {
-	if d.value == nil {
-		return 0
-	}
 	return d.value.Sign()
 }
 
@@ -1443,7 +1451,9 @@ func (d Decimal) Exponent() int32 {
 func (d Decimal) Coefficient() *big.Int {
 	d.ensureInitialized()
 	// we copy the coefficient so that mutating the result does not mutate the Decimal.
-	return new(big.Int).Set(d.value)
+	var copy big.Int
+	copy.Set(&d.value)
+	return &copy
 }
 
 // CoefficientInt64 returns the coefficient of the decimal as int64. It is scaled by 10^Exponent()
@@ -1462,7 +1472,9 @@ func (d Decimal) IntPart() int64 {
 // BigInt returns integer component of the decimal as a BigInt.
 func (d Decimal) BigInt() *big.Int {
 	scaledD := d.rescale(0)
-	return scaledD.value
+	var copy big.Int
+	copy.Set(&scaledD.value)
+	return &copy
 }
 
 // BigFloat returns decimal as BigFloat.
@@ -1478,13 +1490,15 @@ func (d Decimal) Rat() *big.Rat {
 	d.ensureInitialized()
 	if d.exp <= 0 {
 		// NOTE(vadim): must negate after casting to prevent int32 overflow
-		denom := new(big.Int).Exp(tenInt, big.NewInt(-int64(d.exp)), nil)
-		return new(big.Rat).SetFrac(d.value, denom)
+		var denom big.Int
+		denom.Exp(tenInt, big.NewInt(-int64(d.exp)), nil)
+		return new(big.Rat).SetFrac(&d.value, &denom)
 	}
 
-	mul := new(big.Int).Exp(tenInt, big.NewInt(int64(d.exp)), nil)
-	num := new(big.Int).Mul(d.value, mul)
-	return new(big.Rat).SetFrac(num, oneInt)
+	var mul, num big.Int
+	mul.Exp(tenInt, big.NewInt(int64(d.exp)), nil)
+	num.Mul(&d.value, &mul)
+	return new(big.Rat).SetFrac(&num, oneInt)
 }
 
 // Float64 returns the nearest float64 value for d and a bool indicating
@@ -1579,16 +1593,17 @@ func (d Decimal) Round(places int32) Decimal {
 
 	// add sign(d) * 0.5
 	if ret.value.Sign() < 0 {
-		ret.value.Sub(ret.value, fiveInt)
+		ret.value.Sub(&ret.value, fiveInt)
 	} else {
-		ret.value.Add(ret.value, fiveInt)
+		ret.value.Add(&ret.value, fiveInt)
 	}
 
 	// floor for positive numbers, ceil for negative numbers
-	_, m := ret.value.DivMod(ret.value, tenInt, new(big.Int))
+	var m big.Int
+	ret.value.DivMod(&ret.value, tenInt, &m)
 	ret.exp++
 	if ret.value.Sign() < 0 && m.Cmp(zeroInt) != 0 {
-		ret.value.Add(ret.value, oneInt)
+		ret.value.Add(&ret.value, oneInt)
 	}
 
 	return ret
@@ -1613,7 +1628,7 @@ func (d Decimal) RoundCeil(places int32) Decimal {
 	}
 
 	if d.value.Sign() > 0 {
-		rescaled.value.Add(rescaled.value, oneInt)
+		rescaled.value.Add(&rescaled.value, oneInt)
 	}
 
 	return rescaled
@@ -1638,7 +1653,7 @@ func (d Decimal) RoundFloor(places int32) Decimal {
 	}
 
 	if d.value.Sign() < 0 {
-		rescaled.value.Sub(rescaled.value, oneInt)
+		rescaled.value.Sub(&rescaled.value, oneInt)
 	}
 
 	return rescaled
@@ -1663,9 +1678,9 @@ func (d Decimal) RoundUp(places int32) Decimal {
 	}
 
 	if d.value.Sign() > 0 {
-		rescaled.value.Add(rescaled.value, oneInt)
+		rescaled.value.Add(&rescaled.value, oneInt)
 	} else if d.value.Sign() < 0 {
-		rescaled.value.Sub(rescaled.value, oneInt)
+		rescaled.value.Sub(&rescaled.value, oneInt)
 	}
 
 	return rescaled
@@ -1713,9 +1728,9 @@ func (d Decimal) RoundBank(places int32) Decimal {
 	half := New(5, -places-1)
 	if remainder.Cmp(half) == 0 && round.value.Bit(0) != 0 {
 		if round.value.Sign() < 0 {
-			round.value.Add(round.value, oneInt)
+			round.value.Add(&round.value, oneInt)
 		} else {
-			round.value.Sub(round.value, oneInt)
+			round.value.Sub(&round.value, oneInt)
 		}
 	}
 
@@ -1735,18 +1750,18 @@ func (d Decimal) RoundBank(places int32) Decimal {
 //
 // For more details: https://en.wikipedia.org/wiki/Cash_rounding
 func (d Decimal) RoundCash(interval uint8) Decimal {
-	var iVal *big.Int
+	var iVal big.Int
 	switch interval {
 	case 5:
-		iVal = twentyInt
+		iVal.Set(twentyInt)
 	case 10:
-		iVal = tenInt
+		iVal.Set(tenInt)
 	case 25:
-		iVal = fourInt
+		iVal.Set(fourInt)
 	case 50:
-		iVal = twoInt
+		iVal.Set(twoInt)
 	case 100:
-		iVal = oneInt
+		iVal.Set(oneInt)
 	default:
 		panic(fmt.Sprintf("Decimal does not support this Cash rounding interval `%d`. Supported: 5, 10, 25, 50, 100", interval))
 	}
@@ -1766,12 +1781,14 @@ func (d Decimal) Floor() Decimal {
 		return d
 	}
 
-	exp := big.NewInt(10)
+	var exp big.Int
+	exp.SetInt64(10)
 
 	// NOTE(vadim): must negate after casting to prevent int32 overflow
-	exp.Exp(exp, big.NewInt(-int64(d.exp)), nil)
+	exp.Exp(&exp, big.NewInt(-int64(d.exp)), nil)
 
-	z := new(big.Int).Div(d.value, exp)
+	var z big.Int
+	z.Div(&d.value, &exp)
 	return Decimal{value: z, exp: 0}
 }
 
@@ -1783,14 +1800,16 @@ func (d Decimal) Ceil() Decimal {
 		return d
 	}
 
-	exp := big.NewInt(10)
+	var exp big.Int
+	exp.SetInt64(10)
 
 	// NOTE(vadim): must negate after casting to prevent int32 overflow
-	exp.Exp(exp, big.NewInt(-int64(d.exp)), nil)
+	exp.Exp(&exp, big.NewInt(-int64(d.exp)), nil)
 
-	z, m := new(big.Int).DivMod(d.value, exp, new(big.Int))
+	var z, m big.Int
+	z.DivMod(&d.value, &exp, &m)
 	if m.Cmp(zeroInt) != 0 {
-		z.Add(z, oneInt)
+		z.Add(&z, oneInt)
 	}
 	return Decimal{value: z, exp: 0}
 }
@@ -1848,7 +1867,6 @@ func (d *Decimal) UnmarshalBinary(data []byte) error {
 	d.exp = int32(binary.BigEndian.Uint32(data[:4]))
 
 	// Extract the value
-	d.value = new(big.Int)
 	if err := d.value.GobDecode(data[4:]); err != nil {
 		return fmt.Errorf("error decoding binary %v: %s", data, err)
 	}
@@ -1956,18 +1974,21 @@ func (d Decimal) StringScaled(exp int32) string {
 
 func (d Decimal) string(trimTrailingZeros, avoidScientificNotation bool) string {
 	if d.exp == 0 {
-		return d.rescale(0).value.String()
+		rescaled := d.rescale(0)
+		return (&rescaled.value).String()
 	}
 	if d.exp >= 0 {
 		if avoidScientificNotation {
-			return d.rescale(0).value.String()
+			rescaled := d.rescale(0)
+			return (&rescaled.value).String()
 		} else {
 			return d.ScientificNotationString()
 		}
 	}
 
-	abs := new(big.Int).Abs(d.value)
-	str := abs.String()
+	var abs big.Int
+	abs.Abs(&d.value)
+	str := (&abs).String()
 
 	var intPart, fractionalPart string
 
@@ -2014,7 +2035,9 @@ func (d Decimal) string(trimTrailingZeros, avoidScientificNotation bool) string 
 // A zero, which has no significant digits, is simply serialized to "0".
 func (d Decimal) ScientificNotationString() string {
 	exp := int(d.exp)
-	intStr := new(big.Int).Abs(d.value).String()
+	var absVal big.Int
+	absVal.Abs(&d.value)
+	intStr := absVal.String()
 	if intStr == "0" {
 		return intStr
 	}
@@ -2032,9 +2055,7 @@ func (d Decimal) ScientificNotationString() string {
 }
 
 func (d *Decimal) ensureInitialized() {
-	if d.value == nil {
-		d.value = new(big.Int)
-	}
+	// Stack-allocated big.Int is always initialized
 }
 
 // Min returns the smallest Decimal that was passed in the arguments.
