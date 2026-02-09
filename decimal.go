@@ -99,7 +99,7 @@ var factorials = []Decimal{New(1, 0)}
 // Decimal represents a fixed-point decimal. It is immutable.
 // number = value * 10 ^ exp
 type Decimal struct {
-	value *big.Int
+	value big.Int
 
 	// NOTE(vadim): this must be an int32, because we cast it to float64 during
 	// calculations. If exp is 64 bit, we might lose precision.
@@ -111,8 +111,10 @@ type Decimal struct {
 
 // New returns a new fixed-point decimal, value * 10 ^ exp.
 func New(value int64, exp int32) Decimal {
+	var v big.Int
+	v.SetInt64(value)
 	return Decimal{
-		value: big.NewInt(value),
+		value: v,
 		exp:   exp,
 	}
 }
@@ -124,8 +126,10 @@ func New(value int64, exp int32) Decimal {
 //	NewFromInt(123).String() // output: "123"
 //	NewFromInt(-10).String() // output: "-10"
 func NewFromInt(value int64) Decimal {
+	var v big.Int
+	v.SetInt64(value)
 	return Decimal{
-		value: big.NewInt(value),
+		value: v,
 		exp:   0,
 	}
 }
@@ -137,8 +141,10 @@ func NewFromInt(value int64) Decimal {
 //	NewFromInt(123).String() // output: "123"
 //	NewFromInt(-10).String() // output: "-10"
 func NewFromInt32(value int32) Decimal {
+	var v big.Int
+	v.SetInt64(int64(value))
 	return Decimal{
-		value: big.NewInt(int64(value)),
+		value: v,
 		exp:   0,
 	}
 }
@@ -149,16 +155,20 @@ func NewFromInt32(value int32) Decimal {
 //
 //	NewFromUint64(123).String() // output: "123"
 func NewFromUint64(value uint64) Decimal {
+	var v big.Int
+	v.SetUint64(value)
 	return Decimal{
-		value: new(big.Int).SetUint64(value),
+		value: v,
 		exp:   0,
 	}
 }
 
 // NewFromBigInt returns a new Decimal from a big.Int, value * 10 ^ exp
 func NewFromBigInt(value *big.Int, exp int32) Decimal {
+	var v big.Int
+	v.Set(value)
 	return Decimal{
-		value: new(big.Int).Set(value),
+		value: v,
 		exp:   exp,
 	}
 }
@@ -173,11 +183,14 @@ func NewFromBigInt(value *big.Int, exp int32) Decimal {
 //	d3 := NewFromBigRat(big.NewRat(1000, 3), 3) // output: "333.333"
 //	d4 := NewFromBigRat(big.NewRat(2, 7), 4)    // output: "0.2857"
 func NewFromBigRat(value *big.Rat, precision int32) Decimal {
+	var num, denom big.Int
+	num.Set(value.Num())
+	denom.Set(value.Denom())
 	return Decimal{
-		value: new(big.Int).Set(value.Num()),
+		value: num,
 		exp:   0,
 	}.DivRound(Decimal{
-		value: new(big.Int).Set(value.Denom()),
+		value: denom,
 		exp:   0,
 	}, precision)
 }
@@ -241,16 +254,15 @@ func NewFromString(value string) (Decimal, error) {
 		exp += int64(expInt)
 	}
 
-	var dValue *big.Int
+	var dValue big.Int
 	// strconv.ParseInt is faster than new(big.Int).SetString so this is just a shortcut for strings we know won't overflow
 	if len(intString) <= 18 {
 		parsed64, err := strconv.ParseInt(intString, 10, 64)
 		if err != nil {
 			return Decimal{}, fmt.Errorf("can't convert %s to decimal", value)
 		}
-		dValue = big.NewInt(parsed64)
+		dValue.SetInt64(parsed64)
 	} else {
-		dValue = new(big.Int)
 		_, ok := dValue.SetString(intString, 10)
 		if !ok {
 			return Decimal{}, fmt.Errorf("can't convert %s to decimal", value)
@@ -367,6 +379,7 @@ func newFromFloat(val float64, bits uint64, flt *floatInfo) Decimal {
 
 	roundShortest(&d, mant, exp, flt)
 	// If less than 19 digits, we can do calculation in an int64.
+	var dValue big.Int
 	if d.nd < 19 {
 		tmp := int64(0)
 		m := int64(1)
@@ -377,10 +390,10 @@ func newFromFloat(val float64, bits uint64, flt *floatInfo) Decimal {
 		if d.neg {
 			tmp *= -1
 		}
-		return Decimal{value: big.NewInt(tmp), exp: int32(d.dp) - int32(d.nd)}
+		dValue.SetInt64(tmp)
+		return Decimal{value: dValue, exp: int32(d.dp) - int32(d.nd)}
 	}
-	dValue := new(big.Int)
-	dValue, ok := dValue.SetString(string(d.d[:d.nd]), 10)
+	_, ok := dValue.SetString(string(d.d[:d.nd]), 10)
 	if ok {
 		return Decimal{value: dValue, exp: int32(d.dp) - int32(d.nd)}
 	}
@@ -436,36 +449,37 @@ func NewFromFloatWithExponent(value float64, exp int32) Decimal {
 	// representing 10^M * 2^N as 5^M * 2^(M+N)
 	exp2 -= exp
 
-	temp := big.NewInt(1)
-	dMant := big.NewInt(int64(mant))
+	var temp, dMant big.Int
+	temp.SetUint64(1)
+	dMant.SetInt64(int64(mant))
 
 	// applying 5^M
 	if exp > 0 {
-		temp = temp.SetInt64(int64(exp))
-		temp = temp.Exp(fiveInt, temp, nil)
+		temp.SetInt64(int64(exp))
+		temp.Exp(fiveInt, &temp, nil)
 	} else if exp < 0 {
-		temp = temp.SetInt64(-int64(exp))
-		temp = temp.Exp(fiveInt, temp, nil)
-		dMant = dMant.Mul(dMant, temp)
-		temp = temp.SetUint64(1)
+		temp.SetInt64(-int64(exp))
+		temp.Exp(fiveInt, &temp, nil)
+		dMant.Mul(&dMant, &temp)
+		temp.SetUint64(1)
 	}
 
 	// applying 2^(M+N)
 	if exp2 > 0 {
-		dMant = dMant.Lsh(dMant, uint(exp2))
+		dMant.Lsh(&dMant, uint(exp2))
 	} else if exp2 < 0 {
-		temp = temp.Lsh(temp, uint(-exp2))
+		temp.Lsh(&temp, uint(-exp2))
 	}
 
 	// rounding and downscaling
 	if exp > 0 || exp2 < 0 {
-		halfDown := new(big.Int).Rsh(temp, 1)
-		dMant = dMant.Add(dMant, halfDown)
-		dMant = dMant.Quo(dMant, temp)
+		halfDown := new(big.Int).Rsh(&temp, 1)
+		dMant.Add(&dMant, halfDown)
+		dMant.Quo(&dMant, &temp)
 	}
 
 	if sign == 1 {
-		dMant = dMant.Neg(dMant)
+		dMant.Neg(&dMant)
 	}
 
 	return Decimal{
@@ -477,8 +491,10 @@ func NewFromFloatWithExponent(value float64, exp int32) Decimal {
 // Copy returns a copy of decimal with the same value and exponent, but a different pointer to value.
 func (d Decimal) Copy() Decimal {
 	d.ensureInitialized()
+	var v big.Int
+	v.Set(&d.value)
 	return Decimal{
-		value: new(big.Int).Set(d.value),
+		value: v,
 		exp:   d.exp,
 	}
 }
@@ -505,22 +521,23 @@ func (d Decimal) Copy() Decimal {
 func (d Decimal) rescale(exp int32) Decimal {
 	d.ensureInitialized()
 
+	var value big.Int
+	value.Set(&d.value)
 	if d.exp == exp {
 		return Decimal{
-			new(big.Int).Set(d.value),
-			d.exp,
+			value: value,
+			exp:   d.exp,
 		}
 	}
 
 	// NOTE(vadim): must convert exps to float64 before - to prevent overflow
 	diff := math.Abs(float64(exp) - float64(d.exp))
-	value := new(big.Int).Set(d.value)
 
 	expScale := new(big.Int).Exp(tenInt, big.NewInt(int64(diff)), nil)
 	if exp > d.exp {
-		value = value.Quo(value, expScale)
+		value.Quo(&value, expScale)
 	} else if exp < d.exp {
-		value = value.Mul(value, expScale)
+		value.Mul(&value, expScale)
 	}
 
 	return Decimal{
@@ -535,7 +552,9 @@ func (d Decimal) Abs() Decimal {
 		return d
 	}
 	d.ensureInitialized()
-	d2Value := new(big.Int).Abs(d.value)
+
+	var d2Value big.Int
+	d2Value.Abs(&d.value)
 	return Decimal{
 		value: d2Value,
 		exp:   d.exp,
@@ -546,7 +565,8 @@ func (d Decimal) Abs() Decimal {
 func (d Decimal) Add(d2 Decimal) Decimal {
 	rd, rd2 := RescalePair(d, d2)
 
-	d3Value := new(big.Int).Add(rd.value, rd2.value)
+	var d3Value big.Int
+	d3Value.Add(&rd.value, &rd2.value)
 	return Decimal{
 		value: d3Value,
 		exp:   rd.exp,
@@ -557,7 +577,8 @@ func (d Decimal) Add(d2 Decimal) Decimal {
 func (d Decimal) Sub(d2 Decimal) Decimal {
 	rd, rd2 := RescalePair(d, d2)
 
-	d3Value := new(big.Int).Sub(rd.value, rd2.value)
+	var d3Value big.Int
+	d3Value.Sub(&rd.value, &rd2.value)
 	return Decimal{
 		value: d3Value,
 		exp:   rd.exp,
@@ -567,7 +588,9 @@ func (d Decimal) Sub(d2 Decimal) Decimal {
 // Neg returns -d.
 func (d Decimal) Neg() Decimal {
 	d.ensureInitialized()
-	val := new(big.Int).Neg(d.value)
+
+	var val big.Int
+	val.Neg(&d.value)
 	return Decimal{
 		value: val,
 		exp:   d.exp,
@@ -586,7 +609,8 @@ func (d Decimal) Mul(d2 Decimal) Decimal {
 		panic(fmt.Sprintf("exponent %v overflows an int32!", expInt64))
 	}
 
-	d3Value := new(big.Int).Mul(d.value, d2.value)
+	var d3Value big.Int
+	d3Value.Mul(&d.value, &d2.value)
 	return Decimal{
 		value: d3Value,
 		exp:   int32(expInt64),
