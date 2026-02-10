@@ -1041,11 +1041,9 @@ func (d Decimal) ExpHullAbrham(overallPrecision uint32) (Decimal, error) {
 		t = 0
 	}
 
-	k := New(1, t)                                     // reduction factor
-	var rVal big.Int
-	rVal.Set(&d.value)
-	r := Decimal{value: rVal, exp: d.exp - t} // reduced argument
-	p := int32(currentPrecision) + t + 2               // precision for calculating the sum
+	r := Decimal{value: d.value, exp: d.exp - t} // reduced argument
+	k := New(1, t)                               // reduction factor
+	p := int32(currentPrecision) + t + 2         // precision for calculating the sum
 
 	// Determine n, the number of therms for calculating sum
 	// use first Newton step (1.435p - 1.182) / log10(p/abs(r))
@@ -1308,9 +1306,8 @@ func (d Decimal) NumDigits() int {
 	estimatedNumDigits := int(float64(d.value.BitLen()) / math.Log2(10))
 
 	// estimatedNumDigits (lg10) may be off by 1, need to verify
-	var digitsBigInt big.Int
+	var digitsBigInt, errorCorrectionUnit big.Int
 	digitsBigInt.SetInt64(int64(estimatedNumDigits))
-	var errorCorrectionUnit big.Int
 	errorCorrectionUnit.Exp(tenInt, &digitsBigInt, nil)
 
 	if d.value.CmpAbs(&errorCorrectionUnit) >= 0 {
@@ -1471,8 +1468,9 @@ func (d Decimal) IntPart() int64 {
 
 // BigInt returns integer component of the decimal as a BigInt.
 func (d Decimal) BigInt() *big.Int {
-	scaledD := d.rescale(0)
 	var copy big.Int
+
+	scaledD := d.rescale(0)
 	copy.Set(&scaledD.value)
 	return &copy
 }
@@ -1781,13 +1779,12 @@ func (d Decimal) Floor() Decimal {
 		return d
 	}
 
-	var exp big.Int
+	var exp, z big.Int
 	exp.SetInt64(10)
 
 	// NOTE(vadim): must negate after casting to prevent int32 overflow
 	exp.Exp(&exp, big.NewInt(-int64(d.exp)), nil)
 
-	var z big.Int
 	z.Div(&d.value, &exp)
 	return Decimal{value: z, exp: 0}
 }
